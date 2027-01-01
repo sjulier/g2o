@@ -162,31 +162,39 @@ class G2O_TYPES_SLAM3D_API SE3Quat {
     _t = Vector3(v[0], v[1], v[2]);
   }
 
+  /**
+   * Logarithm (omega, upsilon). The rotation angle comes from the quaternion
+   * by atan2, which is accurate at every angle in [0, pi]; acos of the
+   * rotation matrix's trace loses half the digits near 0 and near pi. Series
+   * replace the closed forms where those cancel.
+   */
   Vector6 log() const {
     Vector6 res;
-    Matrix3 _R = _r.toRotationMatrix();
-    double d = cst(0.5) * (_R(0, 0) + _R(1, 1) + _R(2, 2) - 1);
-    Vector3 omega;
-    Vector3 upsilon;
+    // the representative with w >= 0, so that theta is in [0, pi]
+    const double sign = _r.w() < 0 ? cst(-1.) : cst(1.);
+    const Vector3 v = sign * _r.vec();
+    const double w = sign * _r.w();
+    const double n = v.norm();
+    const double theta = 2 * std::atan2(n, w);
+    const double theta2 = theta * theta;
 
-    Vector3 dR = deltaR(_R);
-    Matrix3 V_inv;
+    // theta / n, finite as n -> 0
+    const double scale =
+        n < cst(1e-5) ? 2 / w * (1 - n * n / (3 * w * w)) : theta / n;
+    const Vector3 omega = scale * v;
+    const Matrix3 Omega = skew(omega);
 
-    if (std::abs(d) > cst(0.99999)) {
-      omega = 0.5 * dR;
-      Matrix3 Omega = skew(omega);
-      V_inv = Matrix3::Identity() - cst(0.5) * Omega +
-              (cst(1.) / cst(12.)) * (Omega * Omega);
-    } else {
-      double theta = std::acos(d);
-      omega = theta / (2 * std::sqrt(1 - d * d)) * dR;
-      Matrix3 Omega = skew(omega);
-      V_inv = (Matrix3::Identity() - cst(0.5) * Omega +
-               (1 - theta / (2 * std::tan(theta / 2))) / (theta * theta) *
-                   (Omega * Omega));
-    }
+    // V^-1 = I - Omega / 2 + k Omega^2,
+    // k = (1 - (theta / 2) cot(theta / 2)) / theta^2
+    const double k =
+        theta2 < cst(2.5e-3)
+            ? cst(1.) / cst(12.) + theta2 * (cst(1.) / cst(720.) +
+                                             theta2 * (cst(1.) / cst(30240.) +
+                                                       theta2 / cst(1209600.)))
+            : (1 - cst(0.5) * theta / std::tan(cst(0.5) * theta)) / theta2;
+    const Vector3 upsilon =
+        _t - cst(0.5) * (Omega * _t) + k * (Omega * (Omega * _t));
 
-    upsilon = V_inv * _t;
     for (int i = 0; i < 3; i++) {
       res[i] = omega[i];
     }
@@ -199,34 +207,39 @@ class G2O_TYPES_SLAM3D_API SE3Quat {
 
   Vector3 map(const Vector3& xyz) const { return _r * xyz + _t; }
 
+  /**
+   * Exponential of (omega, upsilon). The quaternion is built directly from the
+   * half angle, (1 - cos theta) / theta^2 is taken as 2 (sin(theta/2) /
+   * theta)^2, and a series replaces (theta - sin theta) / theta^3 where it
+   * cancels.
+   */
   static SE3Quat exp(const Vector6& update) {
     Vector3 omega;
     for (int i = 0; i < 3; i++) omega[i] = update[i];
     Vector3 upsilon;
     for (int i = 0; i < 3; i++) upsilon[i] = update[i + 3];
 
-    double theta = omega.norm();
-    Matrix3 Omega = skew(omega);
+    const double theta2 = omega.squaredNorm();
+    const double theta = std::sqrt(theta2);
+    const Matrix3 Omega = skew(omega);
 
-    Matrix3 R;
-    Matrix3 V;
-    if (theta < cst(0.00001)) {
-      Matrix3 Omega2 = Omega * Omega;
-
-      R = (Matrix3::Identity() + Omega + cst(0.5) * Omega2);
-
-      V = (Matrix3::Identity() + cst(0.5) * Omega + cst(1.) / cst(6.) * Omega2);
+    double a;  // sin(theta / 2) / theta
+    double c;  // (theta - sin theta) / theta^3
+    if (theta2 < cst(2.5e-3)) {
+      a = cst(0.5) * (1 - theta2 / 24 * (1 - theta2 / 80 * (1 - theta2 / 168)));
+      c = cst(1.) / cst(6.) *
+          (1 - theta2 / 20 * (1 - theta2 / 42 * (1 - theta2 / 72)));
     } else {
-      Matrix3 Omega2 = Omega * Omega;
-
-      R = (Matrix3::Identity() + std::sin(theta) / theta * Omega +
-           (1 - std::cos(theta)) / (theta * theta) * Omega2);
-
-      V = (Matrix3::Identity() +
-           (1 - std::cos(theta)) / (theta * theta) * Omega +
-           (theta - std::sin(theta)) / (std::pow(theta, 3)) * Omega2);
+      a = std::sin(cst(0.5) * theta) / theta;
+      c = (theta - std::sin(theta)) / (theta2 * theta);
     }
-    return SE3Quat(Quaternion(R), V * upsilon);
+    const double b = 2 * a * a;  // (1 - cos theta) / theta^2
+
+    const Vector3 t =
+        upsilon + b * (Omega * upsilon) + c * (Omega * (Omega * upsilon));
+    return SE3Quat(Quaternion(std::cos(cst(0.5) * theta), a * omega[0],
+                              a * omega[1], a * omega[2]),
+                   t);
   }
 
   Eigen::Matrix<double, 6, 6, Eigen::ColMajor> adj() const {

@@ -4,6 +4,7 @@ add_executable(unittest_slam3d
   mappings_slam3d.cpp
   orthogonal_matrix.cpp
   optimization_slam3d.cpp
+  se3quat_exp_log.cpp
 )
 target_link_libraries(unittest_slam3d types_slam3d)
 create_test(unittest_slam3d)
