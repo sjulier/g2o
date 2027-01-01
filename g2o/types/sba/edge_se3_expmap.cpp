@@ -28,6 +28,7 @@
 
 #include <cmath>
 
+#include "g2o/config.h"
 #include "g2o/types/slam3d/se3_ops.h"
 
 namespace g2o {
@@ -57,6 +58,7 @@ void EdgeSE3Expmap::computeError() {
   _error = error_.log();
 }
 
+#ifdef G2O_SLOW_BUT_CORRECT_EDGE_SE3_EXPMAP
 namespace {
 
 using Matrix6 = Eigen::Matrix<double, 6, 6, Eigen::ColMajor>;
@@ -106,6 +108,7 @@ Matrix6 leftJacobianInverse(const Vector6& xi) {
 }
 
 }  // namespace
+#endif
 
 void EdgeSE3Expmap::linearizeOplus() {
   VertexSE3Expmap* vi = static_cast<VertexSE3Expmap*>(_vertices[0]);
@@ -125,10 +128,17 @@ void EdgeSE3Expmap::linearizeOplus() {
   // E exp(-Ad(Ti^-1 Tij^-1) d). The adjoints alone are the derivative of the
   // error only where it is zero; the derivative of the log supplies the rest:
   // Jl^-1(e) for a factor on the left of E, Jr^-1(e) = Jl^-1(-e) on the right.
+  // G2O_SLOW_BUT_CORRECT_EDGE_SE3_EXPMAP selects the exact form; without it
+  // the adjoints alone are returned, as before.
+#ifdef G2O_SLOW_BUT_CORRECT_EDGE_SE3_EXPMAP
   const Vector6 err = (invTj_Tij * Ti).log();
 
   _jacobianOplusXi = leftJacobianInverse(err) * invTj_Tij.adj();
   _jacobianOplusXj = -leftJacobianInverse(-err) * infTi_invTij.adj();
+#else
+  _jacobianOplusXi = invTj_Tij.adj();
+  _jacobianOplusXj = -infTi_invTij.adj();
+#endif
 }
 
 }  // namespace g2o

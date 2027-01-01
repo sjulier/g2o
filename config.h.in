@@ -22,6 +22,10 @@
 #define G2O_DELETE_IMPLICITLY_OWNED_OBJECTS 1
 #endif
 
+// EdgeSE3Expmap: exact Jacobian (with the derivative of the log map) rather
+// than the adjoints alone, which are exact only at zero error
+#cmakedefine G2O_SLOW_BUT_CORRECT_EDGE_SE3_EXPMAP
+
 #cmakedefine G2O_CXX_COMPILER "@G2O_CXX_COMPILER@"
 #cmakedefine G2O_SRC_DIR "@G2O_SRC_DIR@"
 
